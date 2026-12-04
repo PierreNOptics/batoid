@@ -78,14 +78,14 @@ def do_pickle(obj, reprable=True):
         from batoid import (
             RayVector,
             Plane, Paraboloid, Sphere, Quadric, Asphere,
-            Bicubic, Sum, Tilted, Zernike, Biconic,
+            Bicubic, Sum, Tilted, Zernike, Biconic, XPolynom,
             ConstMedium, TableMedium, SellmeierMedium, SumitaMedium, Air,
             ObscCircle, ObscAnnulus, ObscRectangle, ObscRay, ObscPolygon,
             ObscNegation, ObscUnion, ObscIntersection, ObscEllipse,
             CoordSys, CoordTransform,
             SimpleCoating,
             Optic, CompoundOptic, Baffle, Mirror, Lens, RefractiveInterface,
-            OPDScreen, Detector,
+            OPDScreen, ParaxialLens, Detector,
             Lattice
         )
         # While eval(repr(obj)) == obj is the python repr gold standard, it can

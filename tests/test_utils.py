@@ -507,6 +507,47 @@ def test_hexapolar():
     assert len(x)%5 == 0
 
 
+@timer
+def test_pointSourceToDirCos():
+    rng = np.random.default_rng(5772)
+    for _ in range(10):
+        p1 = rng.uniform(-1, 1, size=3)
+        p2 = rng.uniform(-1, 1, size=(3, 100))
+        dc = batoid.utils.pointSourceToDirCos(p1, p2)
+        assert dc.shape == (3, 100)
+        # unit vectors
+        np.testing.assert_allclose(
+            np.sum(dc*dc, axis=0), 1.0, rtol=0, atol=1e-14
+        )
+        # pointing from p1 to each p2
+        d = p2 - p1[:, None]
+        np.testing.assert_allclose(
+            dc, d/np.sqrt(np.sum(d*d, axis=0)), rtol=0, atol=1e-14
+        )
+        np.testing.assert_allclose(
+            np.cross(dc.T, d.T), 0.0, rtol=0, atol=1e-14
+        )
+        assert np.all(np.sum(dc*d, axis=0) > 0)
+
+    # Single destination point, as (3,) or (3, 1)
+    dc = batoid.utils.pointSourceToDirCos([0, 0, 0], [0, 0, 2.0])
+    assert dc.shape == (3, 1)
+    np.testing.assert_allclose(dc[:, 0], [0, 0, 1])
+    dc = batoid.utils.pointSourceToDirCos([0, 0, 0], [[3.0], [0], [4.0]])
+    np.testing.assert_allclose(dc[:, 0], [0.6, 0, 0.8])
+
+    # Lists are accepted
+    dc = batoid.utils.pointSourceToDirCos([1, 1, 1], [[1, 2], [1, 1], [0, 1]])
+    np.testing.assert_allclose(dc, [[0, 1], [0, 0], [-1, 0]])
+
+    # Bad shape
+    with np.testing.assert_raises(ValueError):
+        batoid.utils.pointSourceToDirCos([0, 0, 0], np.zeros((2, 5)))
+    # Coincident points
+    with np.testing.assert_raises(ValueError):
+        batoid.utils.pointSourceToDirCos([0, 0, 0], [[0, 1], [0, 1], [0, 1]])
+
+
 if __name__ == '__main__':
     test_normalized()
     test_gnomonicDirCos()
@@ -517,3 +558,4 @@ if __name__ == '__main__':
     test_lambertDirCos()
     test_coord()
     test_hexapolar()
+    test_pointSourceToDirCos()

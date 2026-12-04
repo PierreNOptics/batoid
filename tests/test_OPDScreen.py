@@ -284,8 +284,79 @@ def test_z4_focus():
     np.testing.assert_allclose(x_screen.x, 0, rtol=0, atol=1e-3)
 
 
+@timer
+def test_screen_matches_trace_refractScreen():
+    """OPDScreen.interact should agree with the C++ batoid.trace.refractScreen
+    for non-trivial screens, curved substrates and both ray directions.
+    """
+    rng = np.random.default_rng(5772156)
+    surfaces = [
+        batoid.Plane(),
+        batoid.Paraboloid(5.0),
+        batoid.Quadric(11.0, -0.5),
+        batoid.Sphere(-7.0),
+    ]
+    screens = [
+        batoid.Zernike([0, 0, 1e-4, -2e-4, 3e-4, 1e-4], R_outer=1.0),
+        batoid.Paraboloid(20.0),
+        batoid.Plane(),
+    ]
+    size = 1000
+    for surface in surfaces:
+        for screen in screens:
+            for direction in [-1, 1]:
+                x = rng.uniform(-0.5, 0.5, size=size)
+                y = rng.uniform(-0.5, 0.5, size=size)
+                vx = rng.uniform(-0.05, 0.05, size=size)
+                vy = rng.uniform(-0.05, 0.05, size=size)
+                vz = direction*np.sqrt(1 - vx*vx - vy*vy)
+                z = np.full_like(x, -direction*0.5)
+                rv = batoid.RayVector(
+                    x, y, z, vx, vy, vz, t=rng.uniform(0, 1e-3, size=size),
+                    wavelength=500e-9
+                )
+                optic = batoid.optic.OPDScreen(surface, screen)
+                rv1 = optic.interact(rv.copy())
+                rv2 = batoid.trace.refractScreen(surface, rv.copy(), screen)
+                rays_allclose(rv1, rv2, atol=1e-13)
+
+
+@timer
+def test_screen_failed_rays():
+    """Rays that miss the substrate fail, and already failed rays are left
+    untouched by the screen.
+    """
+    surface = batoid.Sphere(1.0)
+    screen = batoid.Zernike([0, 0, 1e-4, 2e-4], R_outer=1.0)
+    optic = batoid.optic.OPDScreen(surface, screen)
+    x = np.array([0.0, 0.1, 5.0, 0.2])
+    y = np.array([0.0, 0.1, 5.0, 0.2])
+    failed = np.array([False, False, False, True])
+    rv = batoid.RayVector(
+        x, y, np.full_like(x, -0.5), 0.0, 0.0, 1.0,
+        wavelength=500e-9, failed=failed, vignetted=failed
+    )
+    out = optic.interact(rv.copy())
+    # Ray outside the sphere's radius can't intersect
+    np.testing.assert_array_equal(out.failed, [False, False, True, True])
+    # Untouched directions and times for failed rays
+    np.testing.assert_array_equal(out.v[2:], rv.v[2:])
+    np.testing.assert_array_equal(out.t[2:], rv.t[2:])
+    # Good rays: |v| preserved, time increased by the screen OPD
+    w = ~out.failed
+    np.testing.assert_allclose(
+        np.sqrt(np.sum(out.v[w]**2, axis=-1)), 1.0, rtol=0, atol=1e-14
+    )
+    dt = batoid.intersect(surface, rv.copy()).t[w]
+    np.testing.assert_allclose(
+        out.t[w], dt + screen.sag(out.x[w], out.y[w]), rtol=0, atol=1e-14
+    )
+
+
 if __name__ == '__main__':
     init_gpu()
     test_prescreen()
     test_zeroscreen()
     test_z4_focus()
+    test_screen_matches_trace_refractScreen()
+    test_screen_failed_rays()
