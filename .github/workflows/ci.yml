@@ -18,7 +18,7 @@ jobs:
 
     strategy:
       matrix:
-        os: [ ubuntu-latest ]
+        os: [ ubuntu-24.04 ]
         py: [3.9, '3.10', 3.11, 3.12, 3.13]
         CC: [ gcc ]
         CXX: [ g++ ]
@@ -27,7 +27,7 @@ jobs:
             py: 3.9
             CC: cc
             CXX: c++
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             py: 3.9
             CC: clang
             CXX: clang++
@@ -52,7 +52,7 @@ jobs:
           python-version: ${{ matrix.py }}
 
       - name: Install libfftw, etc. on linux (needed for GalSim)
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-24.04'
         run: |
           echo ${{ matrix.os }}
           sudo -H apt-get -qq update
