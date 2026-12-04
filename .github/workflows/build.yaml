@@ -27,7 +27,7 @@ jobs:
           CIBW_BUILD: "*manylinux*"
           CIBW_SKIP: cp36* cp37* cp38* pp*
           CIBW_BUILD_VERBOSITY: 3
-          CIBW_BEFORE_BUILD: yum install -y openblas openblas-devel fftw fftw-devel && pip install -U pybind11-global
+          CIBW_BEFORE_BUILD: yum install -y libjpeg-turbo-devel zlib-devel openblas openblas-devel fftw fftw-devel && pip install -U pybind11-global
           CIBW_BEFORE_TEST: |
             python -m pip install -U pip setuptools wheel
             python -m pip install -U --only-binary=:all: numpy scipy
