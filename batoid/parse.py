@@ -165,6 +165,14 @@ def parse_optic(config,
             inMedium=inMedium, outMedium=outMedium,
             **kwargs
         )
+    elif typ == 'ParaxialLens':
+        f = config.pop('f')
+        return batoid.optic.ParaxialLens(
+            f, name=name,
+            coordSys=coordSys, obscuration=obscuration,
+            inMedium=inMedium, outMedium=outMedium,
+            **kwargs
+        )
     elif typ == 'Lens':
         medium = parse_medium(config.pop('medium'))
         itemsConfig = config.pop('items')

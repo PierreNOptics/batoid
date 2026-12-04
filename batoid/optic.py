@@ -8,6 +8,7 @@ from .obscuration import ObscNegation, ObscCircle, ObscAnnulus
 from .constants import globalCoordSys, vacuum
 from .coordTransform import CoordTransform
 from .rayVector import RayVector
+from .surface import Plane, Paraboloid
 
 
 class Optic:
@@ -864,36 +865,76 @@ class Baffle(Interface):
         return self.surface.intersect(rv, self.coordSys), None
 
 
+# class OPDScreen(Interface):
+#     """An `Optic` defined by a surface and an Optical Path Difference function.
+
+#     Notes
+#     -----
+#     We use a `batoid.Surface` object for both the intersection surface and the
+#     OPD.  For the OPD, the `surface.sag` method should return the desired
+#     optical path difference (in meters) to add to traversing rays.
+
+#     Rays traversing an OPD screen are deflected according to:
+
+#     cosx2 = cosx1 + d(OPD)/dx
+#     cosy2 = cosy1 + d(OPD)/dy
+
+#     Where cosx1, cosx2 are direction cosines relative to the surface normal.
+
+#     Parameters
+#     ----------
+#     surface : `batoid.Surface`
+#         The intersection surface for the phase screen.
+#     screen : `batoid.Surface`
+#         The OPD to add upon traversal, in meters.
+#     **kwargs : dict
+#         Other keyword arguments to `Interface`.
+#     """
+#     def __init__(self, surface, screen, **kwargs):
+#         Interface.__init__(self, surface, **kwargs)
+#         self.screen = screen
+#         assert self.inMedium == self.outMedium
+#         # Not coatings available.
+
+#     def __repr__(self):
+#         out = "OPDScreen({!r}, {!r}".format(self.surface, self.screen)
+#         if self.obscuration is not None:
+#             out += ", obscuration={!r}".format(self.obscuration)
+#         out += Optic._repr_helper(self)
+#         out +=")"
+#         return out
+
+#     def __hash__(self):
+#         return hash((
+#             Interface.__hash__(self),
+#             self.screen
+#         ))
+
+#     def __eq__(self, rhs):
+#         if Interface.__eq__(self, rhs):
+#             return self.screen == rhs.screen
+#         return False
+
+#     def interact(self, rv, reverse=False):
+#         # Should reverse be different somehow?
+#         return self.surface.refractScreen(
+#             rv,
+#             self.screen,
+#             coordSys=self.coordSys
+#         )
+
+#     def refract(self, rv, reverse=False):
+#         return self.interact(rv, reverse=reverse)
+
+#     def rSplit(self, rv, reverse=False):
+#         # Can only go forward for now.
+#         return self.surface.interact(rv), None
+
 class OPDScreen(Interface):
-    """An `Optic` defined by a surface and an Optical Path Difference function.
-
-    Notes
-    -----
-    We use a `batoid.Surface` object for both the intersection surface and the
-    OPD.  For the OPD, the `surface.sag` method should return the desired
-    optical path difference (in meters) to add to traversing rays.
-
-    Rays traversing an OPD screen are deflected according to:
-
-    cosx2 = cosx1 + d(OPD)/dx
-    cosy2 = cosy1 + d(OPD)/dy
-
-    Where cosx1, cosx2 are direction cosines relative to the surface normal.
-
-    Parameters
-    ----------
-    surface : `batoid.Surface`
-        The intersection surface for the phase screen.
-    screen : `batoid.Surface`
-        The OPD to add upon traversal, in meters.
-    **kwargs : dict
-        Other keyword arguments to `Interface`.
-    """
     def __init__(self, surface, screen, **kwargs):
         Interface.__init__(self, surface, **kwargs)
         self.screen = screen
         assert self.inMedium == self.outMedium
-        # Not coatings available.
 
     def __repr__(self):
         out = "OPDScreen({!r}, {!r}".format(self.surface, self.screen)
@@ -915,12 +956,50 @@ class OPDScreen(Interface):
         return False
 
     def interact(self, rv, reverse=False):
-        # Should reverse be different somehow?
-        return self.surface.refractScreen(
-            rv,
-            self.screen,
-            coordSys=self.coordSys
-        )
+        # Propagate rays to the substrate in place; rv is now in self.coordSys
+        self.surface.intersect(rv, coordSys=self.coordSys)
+        ok = ~rv.failed
+
+        x, y = rv.x, rv.y
+        v = np.stack([rv.vx, rv.vy, rv.vz], axis=-1)
+
+        with np.errstate(all="ignore"):
+            norm = np.linalg.norm(v, axis=-1)[..., None]  # = 1/n
+            u = v / norm
+
+            # Basis rows (e1, e2, e3): e3 = surface normal, e1 ~ y x n, e2 = e3 x e1
+            e3 = self.surface.normal(x, y)
+            e1 = np.stack([e3[..., 2], np.zeros_like(x), -e3[..., 0]], axis=-1)
+            e1 /= np.hypot(e3[..., 2], e3[..., 0])[..., None]
+            e2 = np.cross(e3, e1)
+            B = np.stack([e1, e2, e3], axis=-2)  # (..., 3, 3)
+
+            # Direction cosines along e1, e2, e3
+            cos = np.einsum('...ji,...i->...j', B, u)
+
+            # Screen gradient from its normal: n = (-dP/dx, -dP/dy, 1)/|.|
+            sn = self.screen.normal(x, y)
+            grad = -sn[..., :2] / sn[..., 2:3]
+            dP = norm * np.einsum('...ji,...i->...j', B[..., :2, :2], grad)
+
+            # Forward rays (cos3 >= 0) get +dP, backward rays -dP
+            s = np.where(cos[..., 2] < 0, -1.0, 1.0)
+            c12 = cos[..., :2] + s[..., None] * dP
+            root = np.sqrt(1 - np.sum(c12**2, axis=-1))
+            c = np.concatenate([c12, (s * root)[..., None]], axis=-1)
+
+            # Rotate back to xyz
+            vnew = norm * np.einsum('...j,...ji->...i', c, B)
+            nt = rv.t + self.screen.sag(x, y)
+
+        # Failed rays are left untouched
+        vnew = np.where(ok[..., None], vnew, v)
+        rv.vx[:] = vnew[..., 0]
+        rv.vy[:] = vnew[..., 1]
+        rv.vz[:] = vnew[..., 2]
+        rv.t[:] = np.where(ok, nt, rv.t)
+        return rv
+
 
     def refract(self, rv, reverse=False):
         return self.interact(rv, reverse=reverse)
@@ -928,6 +1007,83 @@ class OPDScreen(Interface):
     def rSplit(self, rv, reverse=False):
         # Can only go forward for now.
         return self.surface.interact(rv), None
+
+class ParaxialLens(Interface):
+    """Ideal thin lens: slope update u' = u - x/f, with u = v_x/v_z (tan).
+
+    f > 0 converges. Assumes the same medium on both sides and rays
+    travelling in +z in the lens frame (lens not rotated).
+    """
+
+    def __init__(self, f, **kwargs):
+        super().__init__(Plane(), **kwargs)
+        self.f = float(f)
+
+    def __repr__(self):
+        out = f"ParaxialLens({self.f!r}"
+        if self.obscuration is not None:
+            out += f", obscuration={self.obscuration!r}"
+        out += Optic._repr_helper(self)
+        return out + ")"
+
+    def __hash__(self):
+        return hash((Interface.__hash__(self), self.f))
+
+    def __eq__(self, rhs):
+        return (
+            isinstance(rhs, ParaxialLens)
+            and Interface.__eq__(self, rhs)
+            and self.f == rhs.f
+        )
+
+    def interact(self, rv, reverse=False):
+        rv.toCoordSys(self.coordSys)
+        ok = ~rv.failed
+
+        vx, vy, vz = rv.vx.copy(), rv.vy.copy(), rv.vz.copy()
+        norm = np.sqrt(vx**2 + vy**2 + vz**2)   # |v| = 1/n
+        n = 1.0 / norm
+
+        with np.errstate(all="ignore"):
+            dt = -rv.z / vz
+            x = rv.x + vx * dt
+            y = rv.y + vy * dt
+            t = rv.t + dt
+
+            ux0, uy0 = vx / vz, vy / vz          # incoming slopes (field angle)
+            ux = ux0 - x / self.f
+            uy = uy0 - y / self.f
+            nvz = np.sign(vz) * norm / np.sqrt(1.0 + ux**2 + uy**2)
+
+            # ideal image point for this ray's field: (f*ux0, f*uy0, f)
+            d = np.sqrt((x - self.f * ux0)**2 + (y - self.f * uy0)**2 + self.f**2)
+            d0 = self.f * np.sqrt(1.0 + ux0**2 + uy0**2)   # chief ray (x=y=0)
+
+            # incoming plane-wave delay at the lens plane, to be cancelled
+            inc = (x * vx + y * vy) / norm**2             # = n^2 (x vx + y vy)
+
+            # want t_out + n*d = const across the pupil
+            t = t - inc - n * (d - d0)
+
+        good = ok & np.isfinite(nvz) & np.isfinite(x) & np.isfinite(y) & np.isfinite(t)
+        bad = ok & ~good
+
+        rv.x[good] = x[good]
+        rv.y[good] = y[good]
+        rv.z[good] = 0.0
+        rv.vx[good] = (ux * nvz)[good]
+        rv.vy[good] = (uy * nvz)[good]
+        rv.vz[good] = nvz[good]
+        rv.t[good] = t[good]
+        rv.failed[bad] = True
+        rv.vignetted[bad] = True
+        return rv
+
+    def refract(self, rv, reverse=False):
+        return self.interact(rv, reverse=reverse)
+
+    def rSplit(self, rv, reverse=False):
+        return self.interact(rv), None
 
 
 class CompoundOptic(Optic):
