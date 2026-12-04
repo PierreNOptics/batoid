@@ -857,7 +857,7 @@ class RayVector:
                 # Normalize `vv`
                 norm_vv = np.linalg.norm(vv)
                 if norm_vv > 0:
-                    vv = (vv / norm_vv) * n
+                    vv = vv / (n * norm_vv)  # |v| = 1/n
 
                 # Compute coordinate system transformation
                 zhat = -n * vv  # Shape (3,)

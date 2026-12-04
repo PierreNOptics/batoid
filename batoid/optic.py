@@ -8,7 +8,7 @@ from .obscuration import ObscNegation, ObscCircle, ObscAnnulus
 from .constants import globalCoordSys, vacuum
 from .coordTransform import CoordTransform
 from .rayVector import RayVector
-from .surface import Plane, Paraboloid
+from .surface import Surface, Plane
 
 
 class Optic:
@@ -865,76 +865,36 @@ class Baffle(Interface):
         return self.surface.intersect(rv, self.coordSys), None
 
 
-# class OPDScreen(Interface):
-#     """An `Optic` defined by a surface and an Optical Path Difference function.
-
-#     Notes
-#     -----
-#     We use a `batoid.Surface` object for both the intersection surface and the
-#     OPD.  For the OPD, the `surface.sag` method should return the desired
-#     optical path difference (in meters) to add to traversing rays.
-
-#     Rays traversing an OPD screen are deflected according to:
-
-#     cosx2 = cosx1 + d(OPD)/dx
-#     cosy2 = cosy1 + d(OPD)/dy
-
-#     Where cosx1, cosx2 are direction cosines relative to the surface normal.
-
-#     Parameters
-#     ----------
-#     surface : `batoid.Surface`
-#         The intersection surface for the phase screen.
-#     screen : `batoid.Surface`
-#         The OPD to add upon traversal, in meters.
-#     **kwargs : dict
-#         Other keyword arguments to `Interface`.
-#     """
-#     def __init__(self, surface, screen, **kwargs):
-#         Interface.__init__(self, surface, **kwargs)
-#         self.screen = screen
-#         assert self.inMedium == self.outMedium
-#         # Not coatings available.
-
-#     def __repr__(self):
-#         out = "OPDScreen({!r}, {!r}".format(self.surface, self.screen)
-#         if self.obscuration is not None:
-#             out += ", obscuration={!r}".format(self.obscuration)
-#         out += Optic._repr_helper(self)
-#         out +=")"
-#         return out
-
-#     def __hash__(self):
-#         return hash((
-#             Interface.__hash__(self),
-#             self.screen
-#         ))
-
-#     def __eq__(self, rhs):
-#         if Interface.__eq__(self, rhs):
-#             return self.screen == rhs.screen
-#         return False
-
-#     def interact(self, rv, reverse=False):
-#         # Should reverse be different somehow?
-#         return self.surface.refractScreen(
-#             rv,
-#             self.screen,
-#             coordSys=self.coordSys
-#         )
-
-#     def refract(self, rv, reverse=False):
-#         return self.interact(rv, reverse=reverse)
-
-#     def rSplit(self, rv, reverse=False):
-#         # Can only go forward for now.
-#         return self.surface.interact(rv), None
-
 class OPDScreen(Interface):
+    """An `Optic` defined by a surface and an Optical Path Difference function.
+
+    Notes
+    -----
+    We use a `batoid.Surface` object for both the intersection surface and the
+    OPD.  For the OPD, the `surface.sag` method should return the desired
+    optical path difference (in meters) to add to traversing rays.
+
+    Rays traversing an OPD screen are deflected according to:
+
+    cosx2 = cosx1 + d(OPD)/dx
+    cosy2 = cosy1 + d(OPD)/dy
+
+    Where cosx1, cosx2 are direction cosines relative to the surface normal.
+
+    Parameters
+    ----------
+    surface : `batoid.Surface`
+        The intersection surface for the phase screen.
+    screen : `batoid.Surface`
+        The OPD to add upon traversal, in meters.
+    **kwargs : dict
+        Other keyword arguments to `Interface`.
+    """
     def __init__(self, surface, screen, **kwargs):
         Interface.__init__(self, surface, **kwargs)
         self.screen = screen
         assert self.inMedium == self.outMedium
+        # Not coatings available.
 
     def __repr__(self):
         out = "OPDScreen({!r}, {!r}".format(self.surface, self.screen)
@@ -954,6 +914,55 @@ class OPDScreen(Interface):
         if Interface.__eq__(self, rhs):
             return self.screen == rhs.screen
         return False
+
+    def interact(self, rv, reverse=False):
+        # Should reverse be different somehow?
+        return self.surface.refractScreen(
+            rv,
+            self.screen,
+            coordSys=self.coordSys
+        )
+
+    def refract(self, rv, reverse=False):
+        return self.interact(rv, reverse=reverse)
+
+    def rSplit(self, rv, reverse=False):
+        # Can only go forward for now.
+        return self.surface.interact(rv), None
+
+
+class OPDScreenZemax(OPDScreen):
+    """`OPDScreen` variant with a NumPy implementation of the screen
+    refraction.
+
+    Same constructor and parameters as `OPDScreen`.  The optical path added to
+    the rays is the same (``t += screen.sag(x, y)``), but the ray deflection
+    follows the convention
+
+    cosx2 = cosx1 + s * d(OPD)/dx / n
+    cosy2 = cosy1 + s * d(OPD)/dy / n
+
+    where n is the refractive index of the medium and s = +1 for rays
+    travelling along the surface normal (s = -1 otherwise).  This is the
+    opposite sign to `OPDScreen` and scales the gradient by 1/n.
+    """
+    def __repr__(self):
+        out = "{}({!r}, {!r}".format(
+            self.__class__.__name__, self.surface, self.screen
+        )
+        if self.obscuration is not None:
+            out += ", obscuration={!r}".format(self.obscuration)
+        out += Optic._repr_helper(self)
+        out += ")"
+        return out
+
+    def __eq__(self, rhs):
+        if not isinstance(rhs, OPDScreenZemax):
+            return False
+        return OPDScreen.__eq__(self, rhs)
+
+    def __hash__(self):
+        return hash(("batoid.OPDScreenZemax", OPDScreen.__hash__(self)))
 
     def interact(self, rv, reverse=False):
         # Propagate rays to the substrate in place; rv is now in self.coordSys
@@ -1001,13 +1010,6 @@ class OPDScreen(Interface):
         return rv
 
 
-    def refract(self, rv, reverse=False):
-        return self.interact(rv, reverse=reverse)
-
-    def rSplit(self, rv, reverse=False):
-        # Can only go forward for now.
-        return self.surface.interact(rv), None
-
 class ParaxialLens(Interface):
     """Ideal thin lens: slope update u' = u - x/f, with u = v_x/v_z (tan).
 
@@ -1015,7 +1017,12 @@ class ParaxialLens(Interface):
     travelling in +z in the lens frame (lens not rotated).
     """
 
-    def __init__(self, f, **kwargs):
+    def __init__(self, f, /, **kwargs):
+        # Interface.withGlobalShift and the other with* helpers rebuild the
+        # optic as ``__init__(self.surface, **self.__dict__)``, which passes
+        # the Plane surface positionally and ``f`` as a keyword.
+        if isinstance(f, Surface):
+            f = kwargs.pop('f')
         super().__init__(Plane(), **kwargs)
         self.f = float(f)
 

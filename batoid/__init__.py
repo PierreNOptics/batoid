@@ -28,7 +28,7 @@ from .coating import Coating, SimpleCoating
 
 from .optic import Optic, CompoundOptic, Lens
 from .optic import Interface, RefractiveInterface, Mirror, Detector, Baffle
-from .optic import OPDScreen, ParaxialLens
+from .optic import OPDScreen, OPDScreenZemax, ParaxialLens
 from .optic import drawTrace2d, drawTrace3d
 
 from .lattice import Lattice

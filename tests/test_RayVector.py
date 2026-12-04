@@ -1098,6 +1098,36 @@ def test_fromFieldAngles():
     assert rv == rv2
 
 
+@timer
+def test_collimated_in_medium():
+    """Collimated rays in a medium have |v| = 1/n."""
+    for n in [1.0, 1.0003, 1.5]:
+        medium = batoid.ConstMedium(n)
+        for rv in [
+            batoid.RayVector.asPolar(
+                backDist=20.0, wavelength=500e-9,
+                outer=1.0, nrad=4, naz=12,
+                theta_x=0.01, theta_y=-0.02,
+                medium=medium
+            ),
+            batoid.RayVector.asGrid(
+                backDist=20.0, wavelength=500e-9,
+                nx=16, lx=1.0,
+                dirCos=[0.01, -0.02, -1.0],
+                medium=medium
+            ),
+        ]:
+            np.testing.assert_allclose(
+                np.sqrt(np.sum(rv.v*rv.v, axis=-1)), 1/n, rtol=0, atol=1e-14
+            )
+            # All rays start on a plane perpendicular to v, backDist from
+            # the origin.
+            vhat = rv.v[0]*n
+            np.testing.assert_allclose(
+                rv.r @ vhat, -20.0, rtol=0, atol=1e-10
+            )
+
+
 if __name__ == '__main__':
     init_gpu()
     test_properties()
@@ -1113,3 +1143,4 @@ if __name__ == '__main__':
     test_getitem()
     test_fromStop()
     test_fromFieldAngles()
+    test_collimated_in_medium()

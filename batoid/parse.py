@@ -140,10 +140,11 @@ def parse_optic(config,
             inMedium=inMedium, outMedium=outMedium,
             **kwargs
         )
-    elif typ == 'OPDScreen':
+    elif typ in ('OPDScreen', 'OPDScreenZemax'):
         surface = parse_surface(config.pop('surface'))
         screen = parse_surface(config.pop('screen'))
-        return batoid.optic.OPDScreen(
+        cls = getattr(batoid.optic, typ)
+        return cls(
             surface, screen, name=name,
             coordSys=coordSys, obscuration=obscuration,
             inMedium=inMedium, outMedium=outMedium,

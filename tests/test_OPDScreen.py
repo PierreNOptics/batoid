@@ -328,7 +328,11 @@ def test_screen_failed_rays():
     """
     surface = batoid.Sphere(1.0)
     screen = batoid.Zernike([0, 0, 1e-4, 2e-4], R_outer=1.0)
-    optic = batoid.optic.OPDScreen(surface, screen)
+    for cls in [batoid.optic.OPDScreen, batoid.optic.OPDScreenZemax]:
+        _check_failed_rays(cls(surface, screen), surface, screen)
+
+
+def _check_failed_rays(optic, surface, screen):
     x = np.array([0.0, 0.1, 5.0, 0.2])
     y = np.array([0.0, 0.1, 5.0, 0.2])
     failed = np.array([False, False, False, True])
@@ -353,6 +357,109 @@ def test_screen_failed_rays():
     )
 
 
+@timer
+def test_zemax_properties():
+    screen = batoid.optic.OPDScreenZemax(
+        batoid.Paraboloid(10.0),
+        batoid.Zernike([0, 0, 0, 0, 1e-6]),
+        name='PSZ',
+        obscuration=batoid.ObscCircle(0.5)
+    )
+    assert isinstance(screen, batoid.OPDScreen)
+    assert batoid.OPDScreenZemax is batoid.optic.OPDScreenZemax
+    do_pickle(screen)
+    # Not equal to the same OPDScreen
+    plain = batoid.optic.OPDScreen(
+        screen.surface, screen.screen,
+        name='PSZ', obscuration=batoid.ObscCircle(0.5)
+    )
+    assert screen != plain
+    assert plain != screen
+
+
+@timer
+def test_zemax_convention():
+    """OPDScreenZemax adds the same OPD as OPDScreen but deflects rays by
+    +s grad(OPD)/n.  That's the OPDScreen deflection of the screen -OPD/n.
+    """
+    rng = np.random.default_rng(1618)
+    coef = [0, 0, 1e-4, -2e-4, 3e-4, 1e-4]
+    size = 1000
+    for surface in [batoid.Plane(), batoid.Paraboloid(5.0), batoid.Sphere(-7.0)]:
+        for n in [1.0, 1.5]:
+            for direction in [-1, 1]:
+                x = rng.uniform(-0.5, 0.5, size=size)
+                y = rng.uniform(-0.5, 0.5, size=size)
+                vx = rng.uniform(-0.05, 0.05, size=size)
+                vy = rng.uniform(-0.05, 0.05, size=size)
+                vz = direction*np.sqrt(1 - vx*vx - vy*vy)
+                rv = batoid.RayVector(
+                    x, y, np.full_like(x, -direction*0.5),
+                    vx/n, vy/n, vz/n,
+                    wavelength=500e-9
+                )
+                screen = batoid.Zernike(coef, R_outer=1.0)
+                flipped = batoid.Zernike(-np.array(coef)/n, R_outer=1.0)
+                zemax = batoid.optic.OPDScreenZemax(surface, screen)
+                rv1 = zemax.interact(rv.copy())
+                rv2 = batoid.optic.OPDScreen(surface, flipped).interact(
+                    rv.copy()
+                )
+                rv3 = batoid.optic.OPDScreen(surface, screen).interact(
+                    rv.copy()
+                )
+                np.testing.assert_allclose(rv1.r, rv2.r, rtol=0, atol=1e-13)
+                np.testing.assert_allclose(rv1.v, rv2.v, rtol=0, atol=1e-13)
+                np.testing.assert_allclose(rv1.t, rv3.t, rtol=0, atol=1e-13)
+                np.testing.assert_array_equal(rv1.failed, rv3.failed)
+
+
+@timer
+def test_zemax_zeroscreen():
+    """A zero OPDScreenZemax in front of LSST has no effect."""
+    lsst = batoid.Optic.fromYaml("LSST_r.yaml")
+    screen = batoid.optic.OPDScreenZemax(
+        batoid.Plane(), batoid.Plane(),
+        name='PS', coordSys=lsst.stopSurface.coordSys
+    )
+    tel = batoid.CompoundOptic(
+        (screen, *lsst.items),
+        name='PS0',
+        backDist=lsst.backDist,
+        pupilSize=lsst.pupilSize,
+        inMedium=lsst.inMedium,
+        stopSurface=lsst.stopSurface,
+        sphereRadius=lsst.sphereRadius,
+        pupilObscuration=lsst.pupilObscuration
+    )
+    do_pickle(tel)
+    rays = batoid.RayVector.asPolar(
+        optic=tel, wavelength=620e-9,
+        theta_x=np.deg2rad(0.3), theta_y=np.deg2rad(-0.2),
+        nrad=5, naz=60
+    )
+    tf1 = tel.traceFull(rays)
+    tf2 = lsst.traceFull(rays)
+    for key in tf2:
+        rays_allclose(tf1[key]['out'], tf2[key]['out'], atol=1e-13)
+
+
+@timer
+def test_zemax_parse():
+    config = yaml.safe_load("""
+    type: OPDScreenZemax
+    name: PSZ
+    surface:
+      type: Plane
+    screen:
+      type: Zernike
+      coef: [0.0, 0.0, 0.0, 0.0, 1.0e-6]
+    """)
+    screen = batoid.parse.parse_optic(config)
+    assert isinstance(screen, batoid.optic.OPDScreenZemax)
+    assert screen.screen == batoid.Zernike([0.0, 0.0, 0.0, 0.0, 1.0e-6])
+
+
 if __name__ == '__main__':
     init_gpu()
     test_prescreen()
@@ -360,3 +467,7 @@ if __name__ == '__main__':
     test_z4_focus()
     test_screen_matches_trace_refractScreen()
     test_screen_failed_rays()
+    test_zemax_properties()
+    test_zemax_convention()
+    test_zemax_zeroscreen()
+    test_zemax_parse()
